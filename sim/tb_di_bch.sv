@@ -2,41 +2,20 @@
 // SPDX-FileCopyrightText: 2026 Howard M. Harte
 `timescale 1ns / 1ps
 //----------------------------------------------------------------------------
-// tb_di_bch.sv -- data-island packet INTEGRITY bench (TERC4 + BCH + content).
+// tb_di_bch.sv -- data-island packet integrity bench (TERC4 + BCH + content).
 //
-// A differential bench (tb_di_equiv) cannot see content corruption that affects
-// both instances identically, so this bench checks the encoder like a sink would:
-// it self-synchronizes on the data-island guard bands (ch1 AND ch2 = the island
-// guard symbol, preceded by the CTL01/CTL01 island preamble -- the video guard
-// only matches on ch1), TERC4-decodes the island body, reassembles each 32-pixel
-// packet's header + four subpackets, and verifies:
-//   * the five BCH(8) ECC bytes (generator 0x83) + the island length;
-//   * audio packets: the IEC-60958 subframe parity bits, AND the stimulus pair
-//     invariant -- audio_l/audio_r step +7/-3 per clock, so a subframe whose two
-//     samples were latched on the SAME tick t has 3*sl + 7*sr == 3*L0 + 7*R0
-//     (the t terms cancel); any packet spliced from two different packets pairs
-//     samples from different ticks and breaks it deterministically;
-//   * audio packet headers (HDMI 1.4 Table 5-12): HB1 = 0x0F (layout 0, four
-//     samples present), HB2's sample_flat nibble [3:0] clear, and the B bits in
-//     HB2[7:4] marking every 192nd frame and no other;
-//   * ACR packets: N == 6144 (48 kHz) in every subpacket copy;
-//   * AVI InfoFrames: the InfoFrame checksum (header + body sums to 0 mod 256);
-//   * channel 0's D3: 0 on the island's first pixel, 1 on every other
-//     (HDMI 1.4 Figure 5-3).
+// It checks the encoder as a sink would: it synchronizes on the island guard
+// band (ch1 and ch2, after the CTL01 preamble), TERC4-decodes the body,
+// reassembles each packet and checks the BCH(8) ECC (generator 0x83), the
+// island length, IEC 60958 parity, the audio header (HDMI 1.4 Table 5-12), ACR
+// N, the AVI checksum and D3 (HDMI 1.4 Figure 5-3). The content checks matter
+// because a packet spliced from two (a mid-packet content switch) carries a
+// self-consistent ECC. Audio samples step +7/-3 per clock, so a subframe whose
+// two samples were latched on one tick satisfies 3*sl + 7*sr == 3*L0 + 7*R0.
 //
-// The content checks matter because a MID-PACKET content switch is invisible to
-// the ECC: the BCH accumulator processes the same muxed bits that are serialized,
-// so a chimera packet (first half of packet N, second half of packet N+1) carries
-// a self-consistent ECC and only its MEANING is corrupt.
-//
-// Two checkers run the same encoder configuration at different h_active:
-//   * ALIGNED   h_active % 32 == 0  (most modes; 1280x720, 1920x1080, 640x480)
-//   * UNALIGNED h_active % 32 == 16 (the 1680x1050 class)
-// The second guards the packet_enable window alignment: a packet boundary
-// derived from cx's absolute low bits (cx[4:0] == 14) instead of the packet
-// window start (cx[4:0] == di_start[4:0]) fires mid-window when h_active is not
-// a multiple of 32, switching the packet content mid-serialization -- audible as
-// broken audio in that mode (subframe parity + sample pairing garbage).
+// Two checkers run at aligned (h_active % 32 == 0) and unaligned (== 16, the
+// 1680x1050 class) h_active; the second catches a packet boundary taken from
+// cx's absolute low bits instead of the window start (doc section 3.3).
 //----------------------------------------------------------------------------
 `default_nettype none
 

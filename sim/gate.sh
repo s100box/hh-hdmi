@@ -71,6 +71,7 @@ run tb_channel  tb_channel      tb_channel.sv      ../rtl/hdmi_channel.sv
 run tb_packet   tb_packet       tb_packet.sv       ../rtl/hdmi_packet.sv
 # Audio source: the island schedule, audio samples, ACR, and every InfoFrame.
 run tb_audio_src tb_audio_src   tb_audio_src.sv    ../rtl/hdmi_audio_src.sv
+run tb_audio_reconfigure tb_audio_reconfigure tb_audio_reconfigure.sv ../rtl/hdmi_audio_src.sv
 # Audio source: the SPD InfoFrame comes from the SPD_* parameters.
 run tb_spd      tb_spd          tb_spd.sv          ../rtl/hdmi_audio_src.sv
 # Audio source: the AVI InfoFrame's active format comes from AVI_AFD_VALID/AVI_AFD.
@@ -91,5 +92,16 @@ run tb_serializer_us tb_serializer_us tb_serializer_us.sv ../rtl/hdmi_serializer
 run tb_gearbox tb_gearbox tb_gearbox.sv ../rtl/hdmi_gearbox_10to8.sv
 run tb_pll_video_60k tb_pll_video -DPLL_SIM_FREE_RUN tb_pll_video.sv ../pll/pll_video_60k.v
 run tb_pll_video_138k tb_pll_video -DPLL_SIM_FREE_RUN tb_pll_video.sv ../pll/pll_video_138k.v
+# The Xilinx wrappers take the pixel clock as a parameter; the UltraScale+ one
+# also makes the 5/4 word clock.
+for khz in 74250 40000 75000; do
+  run tb_pll_video_xc7a_$khz tb_pll_video -DPLL_SIM_FREE_RUN -DPLL_PIX_KHZ=$khz \
+      tb_pll_video.sv ../pll/pll_video_xc7a.sv
+  run tb_pll_video_xcku_$khz tb_pll_video -DPLL_SIM_FREE_RUN -DPLL_PIX_KHZ=$khz -DPLL_HAS_WORD \
+      tb_pll_video.sv ../pll/pll_video_xcku.sv
+done
+# The four-lane output stage: lane order, bit order and pin polarity.
+run tb_tmds_out tb_tmds_out -DPLL_SIM_FREE_RUN tb_tmds_out.sv ../rtl/hdmi_tmds_out.sv \
+    ../rtl/hdmi_serializer.sv
 
 [ "$fail" -eq 0 ] && echo "ALL BENCHES PASS" || { echo "BENCH FAILURE"; exit 1; }

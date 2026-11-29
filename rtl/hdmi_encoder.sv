@@ -23,16 +23,15 @@
 `default_nettype none
 
 // Define HDMI_DVI_ONLY (e.g. via the build, or a `define here) for a diagnostic
-// DVI-only build: video + sync only, no data islands / InfoFrames. Used to tell a
-// TMDS-lock failure from a data-island/InfoFrame rejection on strict sinks.
+// DVI-only build with video and sync. This isolates TMDS locking from
+// data-island and InfoFrame handling.
 
 module hdmi_encoder #(
     // Pipeline the data-island packet content: register header/subs at the audio
     // source's output and prepare each packet one pixel earlier, so the per-pixel
     // BCH accumulate (hdmi_packet) starts from a register instead of the long
-    // audio-parity + packet-type mux cone. 1 (the default) = pipelined, which
-    // closes ~150 MHz and, by shrinking the BCH mux cone, also relieves fabric
-    // congestion around it. 0 = the unpipelined path. The tmds output is
+    // audio-parity and packet-type mux cone. 1 (the default) pipelines this
+    // path. 0 uses the unpipelined path. The TMDS output is
     // bit-identical either way, with one pixel more data-island latency that the
     // sink re-locks to (sim/tb_di_equiv).
     parameter bit           DI_PIPE       = 1'b1,
@@ -65,18 +64,20 @@ module hdmi_encoder #(
     input wire logic [ 7:0] aud_div_frac, // + this /256 fractional pixel-clocks
                                           // (0 = plain integer divider)
 
-    input  wire logic [11:0] cx,         // pixel column (leads rgb by 1)
-    input  wire logic [11:0] cy,         // pixel row
+    input  wire logic [11:0] cx,                 // pixel column (leads rgb by 1)
+    input  wire logic [11:0] cy,                 // pixel row
     input  wire logic [ 7:0] rgb_r,
     input  wire logic [ 7:0] rgb_g,
     input  wire logic [ 7:0] rgb_b,
     input  wire logic [15:0] audio_l,
     input  wire logic [15:0] audio_r,
-    input  wire logic [ 1:0] aud_rate,   // 0 = 48 kHz, 1 = 44.1 kHz, 2 = 32 kHz
-    input  wire logic [ 1:0] aud_depth,  // 0 = 16-bit, 1 = 20-bit, 2 = 24-bit
+    input  wire logic [ 1:0] aud_rate,           // 0 = 48 kHz, 1 = 44.1 kHz, 2 = 32 kHz
+    input  wire logic [ 1:0] aud_depth,          // 0 = 16-bit, 1 = 20-bit, 2 = 24-bit
     output logic      [ 9:0] tmds_r,
     output logic      [ 9:0] tmds_g,
-    output logic      [ 9:0] tmds_b
+    output logic      [ 9:0] tmds_b,
+    output wire logic        audio_sample_tick,  // sample capture enable in clk_pix
+    output wire logic [ 1:0] audio_rate_active   // rate in use on that edge
 );
 
   localparam int DI_PRE = 14;  // h_active -> first data-island packet (fixed offset)
@@ -213,7 +214,9 @@ module hdmi_encoder #(
       .counter        (packet_counter),
       .video_field_end(video_field_end),
       .header         (header),
-      .subs           (subs)
+      .subs           (subs),
+      .audio_sample_tick,
+      .audio_rate_active
   );
 
   hdmi_packet #(

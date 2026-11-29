@@ -4,28 +4,13 @@
 //----------------------------------------------------------------------------
 // tb_edid_i2c.sv -- self-checking bench for the DDC/E-DDC EDID reader.
 //
-// A behavioral I2C EEPROM slave holds a 512-byte image and follows the exact
-// sequence the master issues:
-//   segment 0: START, A0, offset, RSTART, A1, 256 reads, STOP
-//   segment 1: START, 60(seg-ptr), 01, RSTART, A0, offset, RSTART, A1, 256, STOP
-// or, in its NAK mode, acknowledges nothing (no sink). A model of the DUT's
-// 512-byte store is kept beside it, and after every read the whole CPU window
-// (0..511) is compared against the model, so a stray write anywhere shows up.
-// The reads, in order:
-//   1. the auto-read after reset, extension count 3: all four blocks;
-//   2. a hot-plug rising edge, extension count 1: segment 0 only, blocks 2-3
-//      keep the last read's bytes; a start pulse and a second hot-plug edge
-//      while busy are ignored;
-//   3. a start pulse, extension count 0xFF: both segments;
-//   4. no sink: err rises, valid falls, the store is untouched;
-//   5. a reset in the middle of segment 1: the auto-read after it restarts
-//      cleanly and reads all four blocks;
-//   6. a state code outside the enum forced in mid-read (fault injection): the
-//      DUT finishes with the bus released and no done pulse, and the next start
-//      reads all four blocks.
-//   7. a start pulse in the non-busy done cycle begins the next read.
-// The open-drain bus is a wired-AND of the master and slave low-drivers with a
-// pull-up.
+// A behavioral I2C EEPROM slave holds a 512-byte image and follows the
+// master's segment 0 and E-DDC segment 1 sequences, or in its NAK mode
+// acknowledges nothing. After every read the whole CPU window is compared with
+// a model of the DUT's store, so a stray write anywhere shows up. The reads:
+// the auto-read after reset, hot-plug with triggers while busy, a start with
+// 255 extensions, no sink, a reset mid-segment-1, a forced illegal state, and a
+// start pulse in the non-busy done cycle. The bus is a wired-AND with a pull-up.
 //----------------------------------------------------------------------------
 `default_nettype none
 

@@ -4,44 +4,16 @@
 //----------------------------------------------------------------------------
 // edid_i2c.sv  --  DDC/E-DDC EDID reader with a CPU-readable byte window.
 //
-// I2C master that reads the connected HDMI sink's EDID over the DDC channel and
-// stores it in a dual-port BSRAM. Rather than parsing a few fields in hardware, this
-// block exposes the *raw* EDID bytes to a CPU so firmware can do the full analysis.
+// An open-loop I2C master that reads up to four 128-byte EDID blocks (segment 0
+// by plain DDC, segment 1 through the E-DDC pointer when byte 126 says there
+// are more than two) into a 512-byte BSRAM the CPU reads raw; parsing and the
+// header and checksum checks are firmware's. It reads after reset, on a rising
+// `hpd` and on `start`. A NAK in segment 0 aborts with `err` and `valid` clear;
+// one in segment 1 keeps `valid` for blocks 0-1. Driving SCL itself, it never
+// waits on the bus, so a stuck slave cannot hang it.
 //
-// It reads up to FOUR 128-byte blocks (512 bytes) so it captures a CEA-861 block
-// that lives beyond block 1 (e.g. an LG panel whose block 1 is a Block Map or
-// DisplayID and whose CEA block is block 2). Blocks are grouped into 256-byte
-// E-DDC segments; segment 0 (blocks 0-1) reads with a plain DDC transfer, and if
-// the block-0 extension count (byte 126) says there are more than two blocks, a
-// second segment is read after writing the E-DDC segment pointer (0x60).
-//
-// DDC sequence, segment 0:
-//   START . A0(wr) . 00(offset) . RSTART . A1(rd) . read 256 (NACK last) . STOP
-// E-DDC sequence, segment 1 (only if byte 126 >= 2):
-//   START . 60(wr) . 01(seg) . RSTART . A0(wr) . 00 . RSTART . A1(rd)
-//         . read 256 (NACK last) . STOP
-//
-// I2C lines are open-drain: SCL/SDA are released (Hi-Z, pulled high by the board)
-// or actively driven low. The top wraps scl_o / sda_oe into tristate pads.
-//   scl_o  : 1 = release (high), 0 = drive low
-//   sda_oe : 1 = drive low,      0 = release (high)
-//   sda_in : asynchronous SDA pad, synchronized before ACK/data sampling
-//
-// A read auto-starts after reset, on a rising edge of `hpd` (display hot-plug),
-// and whenever `start` is pulsed; a trigger while `busy` is ignored. `busy` is
-// high during a transfer. `valid` is set when a read completes without a
-// base-EDID NAK and cleared by one; checking the header (00 FF..FF 00) and the
-// block checksums is left to the CPU.
-//
-// Error handling: every write-byte ACK is checked. A NAK while addressing the base
-// EDID (segment 0) means there is no readable sink at that address (unplugged /
-// dead EEPROM / wrong address) -- the transfer aborts cleanly (STOP), `valid` is
-// left 0, and `err` is raised so firmware stops rather than decoding garbage. A NAK
-// on the E-DDC segment-pointer path (segment 1) means the sink lacks E-DDC; that
-// aborts too but keeps `valid` (blocks 0-1 already read) and does NOT flag `err`.
-// The bit engine is open-loop (it drives SCL itself and never waits on the bus), so
-// a stuck slave cannot hang it -- no bus timeout is needed. `err` clears on each
-// (re)start.
+// Open-drain pads: scl_o 1 = release, 0 = drive low; sda_oe 1 = drive low.
+// See doc/hh-hdmi-design.md section 8.
 //----------------------------------------------------------------------------
 `default_nettype none
 

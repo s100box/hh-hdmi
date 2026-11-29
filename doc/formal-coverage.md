@@ -19,7 +19,7 @@ drive non-stuttering global time for the multi-clock models.
 |---|---|---|
 | Channel | `CN=0,1,2` together; video, island, control and mode inputs free | Submitted video byte recovered by independent decode; emitted-symbol disparity accounting/bounds; control, TERC4 and guard tables; non-video disparity reset |
 | Packet | `DI_PIPE=0,1` together; header/subpacket bits free | Counter/one-hot alignment, BCH residue zero after payload/parity, output and internal-state pipeline equivalence at one-cycle latency |
-| Audio | 8-group FIFO; divider 4, fraction 0, 48 kHz declaration, 16-bit samples, VIC 4 | Accepted-group ordering, count/pointer bounds, preserved packet snapshots and no empty pop |
+| Audio | 8-group FIFO; divider 4, fraction 0, 48 kHz declaration, 16-bit samples, arbitrary VIC | Accepted-group ordering, count/pointer bounds, no empty pop, and the AVI payload held with the VIC sampled at launch |
 | Gearbox local data | One lane, common clock/reset, arbitrary symbols | Four-symbol packing, selected-buffer serialization, shift preservation and sticky slip |
 | Gearbox stream | One lane, arbitrary complete 10-bit symbols; four word-clock phase offsets; three initial reset-release orders | Combined end-to-end byte ordering, independent five-byte reference cadence, consecutive group ownership, buffer initialization/selection, alignment and no slip at the required 4:5 rate |
 | Gearbox clock faults | One lane; four phase offsets; arbitrary pixel-clock pauses and coordinated reset requests; word clock continuously runs | Missing-group detection, sticky slip, bounded reacquisition after uninterrupted clocks, and reset clearing/recovery |
@@ -39,9 +39,10 @@ Packet, audio and local-data jobs start in reset; later reset is free. Packet
 `active` stays low during reset.
 
 Audio requests occur only at 32-pixel boundaries; slots may be omitted. The
-accelerated sample divider exercises full queues and wraps. A full-queue push
-is dropped by the RTL and is not an accepted group. The proof does not promise
-delivery if slots never arrive or cover every audio collector/rate configuration.
+accelerated sample divider exercises full queues and wraps. The FIFO proof
+uses k-induction and proves that the active audio configuration stays fixed
+for its constant inputs. A full-queue push is dropped. Live reconfiguration
+and ACR scheduling are checked in `tb_audio_reconfigure` simulation.
 
 Stream clock rising-edge periods are five global units for pixels and four for
 words, preserving exactly four pixel periods per five word periods. All four
@@ -84,7 +85,7 @@ requires an explicit matrix review rather than passing a merely nonempty model.
 |---|---:|---:|
 | Channel | 27 | 1 |
 | Packet | 22 | 2 |
-| Audio | 24 | 1 |
+| Audio | 28 | 1 |
 | Gearbox local data | 6 | 1 |
 | Each gearbox stream phase/reset case | 20 | 0 |
 | Each gearbox fault phase | 6 | 0 |

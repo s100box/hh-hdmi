@@ -5,34 +5,15 @@
 // hdmi_cec.sv  --  HDMI-CEC follower: remote keys to a parameterized key map,
 // ACK, One Touch Play and OSD name.
 //
-// A minimal Consumer Electronics Control device on the single-wire CEC bus. It:
-//   * receives CEC frames (start bit + N x {8 data, EOM, ACK} blocks), ACKing
-//     blocks addressed to our Logical Address (OUR_ADDR);
-//   * dumps each received frame as hex over the debug UART for verification;
-//   * decodes <User Control Pressed>/<Released> (opcodes $44/$45) through the
-//     KEY_UI map into the `key` outputs, with a synthesized hold (a Pressed
-//     re-arms a one-shot, so a key stays asserted between the TV's
-//     auto-repeats);
-//   * sends One Touch Play (<Image View On> + <Active Source>) BOOT_CYC after
-//     reset so the TV switches its input to us;
-//   * replies to <Give OSD Name> ($46) with <Set OSD Name> ($47) OSD_NAME;
-//   * latches <Standby> ($36) on `cec_standby` until a remote key or reset.
+// It ACKs frames addressed to OUR_ADDR, maps <User Control Pressed>/<Released>
+// through KEY_UI (one CEC UI Command code, CEC Table 27, per key output) with a
+// HOLD_CYC one-shot that bridges the TV's auto-repeats, sends One Touch Play
+// BOOT_CYC after reset, answers <Give OSD Name> with OSD_NAME, latches
+// <Standby> on `cec_standby`, and dumps every frame as hex on the debug UART.
 //
-// The key map is the consumer's: KEY_UI holds one CEC UI Command code (CEC Table
-// 27) per output, key[i] following KEY_UI[8*i +: 8]. A key is a held level by
-// default: it rises on <User Control Pressed>, falls on <User Control Released>
-// or when the HOLD_CYC one-shot expires, and a Pressed of any code drops every
-// other held key (a TV remote sends one key at a time). KEY_PULSE[i] = 1 makes
-// key[i] a one-clock pulse per Pressed instead, for a console switch or a
-// menu action. The defaults map Select and the four directions.
-//
-// OSD_NAME is the <Set OSD Name> payload, 1 to 14 ASCII characters as a string
-// literal; its length is taken from the characters present.
-//
-// CEC is open-drain (idle high via pull-up): `cec_oe` drives the line low,
-// `cec_in` samples it. All bit timings are parameters (clocks) so the gate can
-// shrink them; the defaults are the spec values at 75 MHz. Bits are classified by
-// their low-time: start > ~2.6 ms; data '1' low < ~1.05 ms, '0' otherwise.
+// CEC is open-drain (idle high via pull-up): `cec_oe` drives the line low and
+// `cec_in` samples it. Bit timings are parameters in clocks; the defaults are
+// the spec values at 75 MHz. See doc/hh-hdmi-design.md section 9.
 //----------------------------------------------------------------------------
 `default_nettype none
 

@@ -9,14 +9,14 @@ fifo_negative
 [options]
 timeout 240
 fifo_prove: mode prove
-fifo_prove: depth 360
+fifo_prove: depth 8
 fifo_cover: mode cover
 fifo_cover: depth 360
 fifo_negative: mode bmc
 fifo_negative: depth 360
 
 [engines]
-fifo_prove: abc pdr
+fifo_prove: smtbmc boolector
 fifo_cover: smtbmc boolector
 fifo_negative: smtbmc boolector
 

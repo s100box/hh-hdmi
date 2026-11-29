@@ -4,29 +4,16 @@
 //-----------------------------------------------------------------------------
 // pll/pll_video_138k.v -- 1280x720p60 HDMI clocks on the GW5AST-138 (Tang Console 138K)
 //
-// The 138K twin of pll_video_60k.v, with the same module name and ports, so a
-// board top instantiates either unchanged. The GW5AST-138 has no PLLA (gw_sh
-// RP0008), so both stages use the GW5A generic `PLL`.
+// The 138K twin of pll_video_60k.v, with the same module name and ports and the
+// same two stages (50 -> 27 -> 371.25 MHz, CLKDIV /5 for 74.25 MHz). The
+// GW5AST-138 has no PLLA (gw_sh RP0008), so both stages use the generic GW5A
+// `PLL`, whose MDIV_SEL is the VCO multiplier: VCO = FCLKIN x MDIV / IDIV.
 //
-//   CLKIN   = 50 MHz.
-//   CLKOUT  = 74.25 MHz pixel clock (CLKOUTD / 5 through the GW5A CLKDIV), the
-//             exact CEA-861 VIC 4 clock.
-//   CLKOUTD = 371.25 MHz 5x pixel clock (DDR bit clock, OSER10 FCLK).
+//   stage 1: 50 MHz -> 27 MHz      IDIV=1, MDIV=27, VCO 1350 MHz, ODIV0=50
+//   stage 2: 27 MHz -> 371.25 MHz  IDIV=1, MDIV=55, VCO 1485 MHz, ODIV0=4
 //
-// The stages match the 60K's (see that file for why two are needed):
-//
-//   stage 1: 50 MHz -> 27 MHz      IDIV=1 (PFD 50), MDIV=27
-//                                  -> VCO = 50*27 = 1350 MHz; ODIV0=50 -> 27.0
-//   stage 2: 27 MHz -> 371.25 MHz  IDIV=1 (PFD 27), MDIV=55
-//                                  -> VCO = 27*55 = 1485 MHz; ODIV0=4 -> 371.25
-//
-// Frequency model: the generic GW5A `PLL` takes MDIV_SEL as the VCO multiplier
-// (FBDIV_SEL is the feedback path, = 1), so VCO = FCLKIN x MDIV / IDIV, not
-// x FBDIV as on the PLLA. An out-of-range VCO never locks and gives no error:
-// the clock is dead and the design sits in reset (PLLA-style IDIV=2/FBDIV=2
-// parameters give a 375 MHz VCO here). Keep the feedback divider an integer.
-// CLKDIV #(.DIV_MODE("5")) derives the pixel clock; CALIB=1 pins its phase
-// against FCLK for OSER10. `lock` = both PLLs locked.
+// An out-of-range VCO never locks and reports no error. See
+// doc/hh-hdmi-design.md section 10.
 //-----------------------------------------------------------------------------
 
 `default_nettype none

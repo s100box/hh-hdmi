@@ -60,7 +60,7 @@
       "file": "audio.sby",
       "task": "fifo_prove",
       "expect": "PASS",
-      "assert_min": 24,
+      "assert_min": 28,
       "cover_min": 0,
       "timeout": 300
     },
@@ -78,7 +78,7 @@
       "file": "audio.sby",
       "task": "fifo_negative",
       "expect": "FAIL",
-      "assert_min": 25,
+      "assert_min": 29,
       "cover_min": 0,
       "timeout": 300
     },

@@ -7,6 +7,7 @@ module audio_formal (
     input wire logic        rst_n,
     input wire logic        slot,
     input wire logic        field_end,
+    input wire logic [ 7:0] vic,
     input wire logic [15:0] left,
     input wire logic [15:0] right
 );
@@ -19,6 +20,8 @@ module audio_formal (
   end
   always_comb if (!past_valid) assume (!rst_n);
   wire enable_packet = slot && phase == 0;
+  wire [23:0] header;
+  wire [223:0] subs;
   hdmi_audio_src dut (
       .clk_pix        (clk),
       .rst_n          (rst_n),
@@ -26,14 +29,14 @@ module audio_formal (
       .audio_r        (right),
       .aud_rate       (2'd0),
       .aud_depth      (2'd0),
-      .vic            (8'd4),
+      .vic            (vic),
       .aud_div_max_i  (13'd4),
       .aud_div_frac_i (8'd0),
       .packet_enable  (enable_packet),
       .counter        (phase),
       .video_field_end(field_end),
-      .header         (),
-      .subs           ()
+      .header         (header),
+      .subs           (subs)
   );
   logic [3:0] written, read;
   logic [127:0] reference[8];
@@ -59,10 +62,20 @@ module audio_formal (
       end
     end
     if (past_valid) begin
+      // Prove the fixed input configuration also holds in the active state.
+      assert (dut.config_active == {2'd0, 2'd0, 13'd4, 8'd0});
+      assert (!dut.config_pending);
       assert (dut.wr_ptr == written[2:0]);
       assert (dut.rd_ptr == read[2:0]);
       assert (dut.fifo_count == used);
       assert (used <= 8);
+      if (rst_n && $past(rst_n) && header[7:0] == 8'h82) begin
+        if ($past(enable_packet)) begin
+          assert (subs[39:32] == $past(vic));
+        end else if ($past(header[7:0]) == 8'h82) begin
+          assert (subs == $past(subs));
+        end
+      end
       if (rst_n && $past(rst_n) && !$past(enable_packet)) begin
         assert ({dut.sl[0], dut.sr[0], dut.sl[1], dut.sr[1],
                  dut.sl[2], dut.sr[2], dut.sl[3], dut.sr[3]} ==

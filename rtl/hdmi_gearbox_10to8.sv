@@ -9,32 +9,11 @@
 //   clk_pix  (F)      one 10-bit symbol per lane per cycle
 //   clk_word (F*5/4)  one byte per lane per cycle, bit 0 first on the wire
 //
-// The two clocks must be phase-locked (one PLL or MMCM, or one fed from the
-// other), so 4 pixel periods are exactly 5 word periods. Unlike the gearbox
-// inside hdmi_serializer_us, which copies its group register into the word
-// domain on every word clock and so must close on the tightest edge pair
-// (1/(5F), 1.347 ns at 1080p's 148.5 MHz), this one double-buffers:
-//
-// - The pixel side collects four symbols per lane and writes the 40-bit
-//   group into one of two buffers, alternately, and flips grp_tgl. Each
-//   buffer then holds still for 8 pixel periods (10 word periods).
-// - The word side brings grp_tgl through a two-flop synchronizer (an
-//   asynchronous crossing: tgl_meta is constrained as one). On the first
-//   flip it sees after rst_word_n it aligns: it loads the buffer just
-//   written on the next clock, and from then on every fifth clock, by its
-//   own count. That load comes between 2 and 4 word periods after the
-//   buffer's write and 6 before its next, so the buffer-to-word-register
-//   paths are a multicycle crossing: the consumer constrains every path
-//   from buf0/buf1 into sh/word_o as 2 word periods for setup, 1 for hold.
-// - After alignment the synchronized flips must keep arriving on the same
-//   count, give or take the synchronizer's one clock; one that does not,
-//   or none at all while the word clock keeps running, clears aligned and
-//   sets sticky slip; the next flip re-aligns. A stopped word clock cannot
-//   report a fault, and whole lost toggle periods can be unobservable.
-//
-// Until aligned the bytes are zero. Resets are synchronous, active low, in
-// each domain; either release order is supported after a common assertion.
-// Reset both domains after PLL/clock changes before qualifying new output.
+// The clocks must be phase-locked. Unlike hdmi_serializer_us, this gearbox
+// double-buffers each 40-bit group, so the buffer-to-word paths are a 2-cycle
+// multicycle crossing and grp_tgl an asynchronous one (tgl_meta), instead of a
+// single-cycle path on the tightest edge pair. The consumer's constraints, the
+// cadence check and the reset rules are in doc/hh-hdmi-design.md section 7.3.
 //----------------------------------------------------------------------------
 `default_nettype none
 

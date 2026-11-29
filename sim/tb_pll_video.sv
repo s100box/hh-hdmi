@@ -1,31 +1,62 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: 2026 Howard M. Harte
 //
-// tb_pll_video -- the PLL_SIM_FREE_RUN branch of pll/pll_video_60k.v and
-// pll/pll_video_138k.v (gate.sh compiles each in turn): lock high, the pixel
-// clock at 74.25 MHz, the DDR bit clock at 371.25 MHz. The primitive branch
+// tb_pll_video -- the PLL_SIM_FREE_RUN branch of each pll/pll_video_*
+// wrapper (gate.sh compiles each in turn): lock high, the pixel clock at its
+// rate and the DDR bit clock at 5x. The Gowin wrappers are fixed at 74.25 MHz;
+// the Xilinx ones take PIX_KHZ (-DPLL_PIX_KHZ=<kHz>), and the UltraScale+ one
+// also makes the 5/4 word clock (-DPLL_HAS_WORD). The primitive branch
 // requires vendor timing analysis and board qualification.
 `timescale 1ns / 1ps
 `default_nettype none
 
 module tb_pll_video;
-  wire clkout, clkoutd, lock;
+  wire clkout, clkoutd, clkoutw, lock;
+`ifdef PLL_HAS_WORD
+  localparam real PixMhz = `PLL_PIX_KHZ / 1000.0;
+  pll_video #(
+      .PIX_KHZ(`PLL_PIX_KHZ)
+  ) dut (
+      .clkin  (1'b0),
+      .clkout (clkout),
+      .clkoutd(clkoutd),
+      .clkoutw(clkoutw),
+      .lock   (lock)
+  );
+`elsif PLL_PIX_KHZ
+  localparam real PixMhz = `PLL_PIX_KHZ / 1000.0;
+  pll_video #(
+      .PIX_KHZ(`PLL_PIX_KHZ)
+  ) dut (
+      .clkin  (1'b0),
+      .clkout (clkout),
+      .clkoutd(clkoutd),
+      .lock   (lock)
+  );
+  assign clkoutw = 1'b0;
+`else
+  localparam real PixMhz = 74.25;
   pll_video dut (
       .clkin  (1'b0),
       .clkout (clkout),
       .clkoutd(clkoutd),
       .lock   (lock)
   );
+  assign clkoutw = 1'b0;
+`endif
 
   integer errors = 0;
   realtime t0, t1;
 
   // Period of one clock, rising edge to rising edge, averaged over 100 cycles.
-  task automatic check_period(input string name, input real want_ns, input bit is_pix);
+  task automatic check_period(input string name, input real want_ns, input int which);
     real got;
-    if (is_pix) begin
+    if (which == 0) begin
       @(posedge clkout) t0 = $realtime;
       repeat (100) @(posedge clkout);
+    end else if (which == 2) begin
+      @(posedge clkoutw) t0 = $realtime;
+      repeat (100) @(posedge clkoutw);
     end else begin
       @(posedge clkoutd) t0 = $realtime;
       repeat (100) @(posedge clkoutd);
@@ -44,8 +75,11 @@ module tb_pll_video;
       $display("FAIL: lock = %b", lock);
       errors = errors + 1;
     end
-    check_period("clkout", 1000.0 / 74.25, 1'b1);
-    check_period("clkoutd", 1000.0 / 371.25, 1'b0);
+    check_period("clkout", 1000.0 / PixMhz, 0);
+    check_period("clkoutd", 200.0 / PixMhz, 1);
+`ifdef PLL_HAS_WORD
+    check_period("clkoutw", 800.0 / PixMhz, 2);
+`endif
     if (errors == 0) $display("PASS: pll_video free-run clocks and lock");
     else $display("tb_pll_video: %0d error(s)", errors);
     $finish;

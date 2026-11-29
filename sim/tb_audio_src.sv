@@ -5,35 +5,17 @@
 // tb_audio_src.sv -- hdmi_audio_src alone: every packet it builds, at every
 // rate and depth, against tables written from the specs.
 //
-// The bench drives the island schedule the way hdmi_encoder does: lines of
-// idle pixels followed by a run of 32-pixel packet windows, packet_enable on
-// each window's first pixel, the packet counter running 0..31 through it, and
-// video_field_end once per field. It reads each packet's header and
-// subpackets in the window and checks, by packet type:
+// The bench drives the island schedule the way hdmi_encoder does (32-pixel
+// packet windows, packet_enable, the packet counter, video_field_end) and checks
+// each packet by type: Audio Sample (B flag, subframe parity, IEC 60958-3
+// channel status, and every sample against a scoreboard), ACR (N per HDMI
+// Table 7-1/7-2, CTS to one clock), the Audio InfoFrame (CTA-861 Table 27/28),
+// the AVI InfoFrame for every VIC (CTA-861 Table 3 aspect), GCP, SPD, and one
+// of each per field with Null filling the rest.
 //
-//   * Audio Sample (HB0 0x02): HB1 0x0F, sample_flat clear, the B flag on the
-//     subpacket that starts each 192-frame IEC 60958 block and no other; each
-//     subframe's even parity; the channel-status bit of every frame against the
-//     IEC 60958-3 consumer layout (channel 1 or 2, the sample rate, the word
-//     length); and the samples themselves, in order, against a scoreboard of
-//     what the source latched on each sample tick: none lost, repeated or torn.
-//   * ACR (0x01): N for the rate (HDMI Table 7-1/7-2: 6144, 6272, 4096) in all
-//     four subpackets, and CTS equal to the pixel clocks across N/128 sample
-//     periods of aud_div_max + aud_div_frac/256, to one clock.
-//   * Audio InfoFrame (0x84): version 1, length 10, two channels, the sample
-//     frequency and size codes of CTA-861 Table 27/28, a clean checksum.
-//   * AVI InfoFrame (0x82): for every VIC from 0 to 255, PB4 = the VIC and the
-//     picture aspect of CTA-861 Table 3 (4:3, 16:9, or none for VIC 0, the
-//     64:27 and 256:135 formats and every code above 127); PB3 = 0x88; a clean
-//     checksum.
-//   * GCP (0x03): an all-zero body. SPD (0x83): a clean checksum.
-//   * Each field carries GCP, AVI, AIF and SPD once, and Null fills the rest.
-//
-// Phases: the four rates (including the undefined code 3, which falls back to
-// 48 kHz) crossed with the four depths (code 3 falls back to 16-bit) and a
-// spread of integer and fractional dividers; a VIC sweep; a run with the
-// islands withheld until the sample FIFO overflows (whole groups are dropped,
-// the ones kept stay intact and in order); and a reset in mid-stream.
+// Phases: four rates by four depths (the undefined codes fall back to 48 kHz
+// and 16-bit) over integer and fractional dividers, a VIC sweep, a sample FIFO
+// overflow (whole groups dropped, the rest intact), and a mid-stream reset.
 //----------------------------------------------------------------------------
 `default_nettype none
 

@@ -66,6 +66,7 @@ bench(packet tb_packet SOURCES ${RTL}/hdmi_packet.sv ${SIM}/tb_packet.sv)
 
 # The data-island content source alone.
 bench(audio_src tb_audio_src SOURCES ${RTL}/hdmi_audio_src.sv ${SIM}/tb_audio_src.sv)
+bench(audio_reconfigure tb_audio_reconfigure SOURCES ${RTL}/hdmi_audio_src.sv ${SIM}/tb_audio_reconfigure.sv)
 bench(spd tb_spd SOURCES ${RTL}/hdmi_audio_src.sv ${SIM}/tb_spd.sv)
 bench(avi tb_avi SOURCES ${RTL}/hdmi_audio_src.sv ${SIM}/tb_avi.sv)
 

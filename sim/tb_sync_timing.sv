@@ -4,32 +4,16 @@
 //----------------------------------------------------------------------------
 // tb_sync_timing.sv -- where HSYNC and VSYNC land against the video.
 //
-// Drives hdmi_encoder the way a board top does -- a raster whose cx leads the
-// pixel data by one clock -- and decodes TMDS channel 0 the way a sink does:
-// control tokens carry {VSYNC, HSYNC} in blanking, TERC4 symbols carry them
-// in bits [1:0] inside data islands, and anything else is a video pixel. It
-// then measures, in pixels on the wire:
+// Drives hdmi_encoder as a board top does (cx leads the pixel data by one
+// clock), decodes TMDS channel 0 as a sink does, and measures in pixels on the
+// wire that HSYNC asserts at pixel h_active + h_sync_off for h_sync_wid pixels
+// and VSYNC on the HSYNC edge of line v_active + v_sync_off - 1 (CEA-861) for
+// v_sync_wid lines. Four encoders: 720p60 (positive syncs) and 640x480p60
+// (negative, HSYNC edge inside the island), each with DI_PIPE = 0 and 1.
 //
-//   * HSYNC asserts exactly h_sync_off + 1 pixels after the last active pixel
-//     of the line (i.e. at pixel h_active + h_sync_off), and stays asserted
-//     for h_sync_wid pixels;
-//   * VSYNC asserts exactly v_sync_off * h_total + h_sync_off + 1 pixels after
-//     the last active pixel of the frame (on the HSYNC edge of line v_active +
-//     v_sync_off - 1, CEA-861's convention), for v_sync_wid lines.
-//
-// Four encoders: 1280x720p60 (positive syncs, sync edges outside the data
-// island) and 640x480p60 (negative syncs, the HSYNC edge inside the island,
-// so the island-carried sync bits are what is measured), each with
-// DI_PIPE = 0 and 1. The raster starts three lines before the end of the
-// active area so the vertical blanking arrives in a few thousand clocks.
-//
-// The one symbol that cannot be classified alone is 1011001100: it is both
-// the channel-0 video guard band and the TERC4 code of nibble 1000 -- and
-// nibble 1000 is exactly what a data island carries on the pixel where a
-// negative HSYNC and VSYNC assert together. So the decoder looks two symbols
-// ahead: a video guard band is always followed at once by video, so the
-// symbol is a guard (no sync information) only if a video symbol follows
-// within two, and TERC4 nibble 1000 otherwise.
+// 1011001100 is both the channel-0 video guard and TERC4 nibble 1000 (negative
+// HSYNC and VSYNC together in an island), so the decoder looks ahead: it is a
+// guard only if a video symbol follows within two.
 //----------------------------------------------------------------------------
 `default_nettype none
 

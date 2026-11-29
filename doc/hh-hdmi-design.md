@@ -39,9 +39,11 @@ and the mode timing; everything else is here.
 | `hdmi_serializer` | `rtl/hdmi_serializer.sv` | 10:1 serializer: Gowin `OSER10`, Xilinx 7-series `OSERDESE2` pair, or a generic simulation model |
 | `hdmi_serializer_us` | `rtl/hdmi_serializer_us.sv` | 10:1 serializer for UltraScale/UltraScale+: a 10:8 gearbox into an 8:1 `OSERDESE3` |
 | `hdmi_gearbox_10to8` | `rtl/hdmi_gearbox_10to8.sv` | the 10:8 gearbox alone, double-buffered, any number of lanes, for a serializer that takes bytes |
+| `hdmi_tmds_out` | `rtl/hdmi_tmds_out.sv` | the four lanes from symbols to pins: the serializers and the differential output buffers of the vendor the build selects (section 10) |
 | `edid_i2c` | `rtl/edid_i2c.sv` | DDC/E-DDC master that reads up to four EDID blocks into a CPU-readable byte window |
 | `hdmi_cec` | `rtl/hdmi_cec.sv` | CEC follower: ACK, remote keys through a parameter map, One Touch Play, OSD name, standby, a debug dump |
 | `pll_video` | `pll/pll_video_60k.v`, `pll/pll_video_138k.v` | the 74.25 MHz pixel and 371.25 MHz 5x clocks from 50 MHz on the GW5AT-60 and GW5AST-138 (section 10) |
+| `pll_video` | `pll/pll_video_xc7a.sv`, `pll/pll_video_xcku.sv` | the same module on Xilinx 7-series and UltraScale+, with the pixel clock a parameter (74.25, 40 or 75 MHz); the UltraScale+ wrapper adds the 5/4 word clock (section 10) |
 
 Module, port and parameter names are public API; downstream designs
 instantiate them by name. Most pixel-domain modules use synchronous active-low
@@ -50,8 +52,8 @@ disparity, so the caller must supply a control period before video. The generic
 serializer's behavioral model also asserts reset
 asynchronously; vendor branches use their primitive reset contracts. The
 UltraScale+ gearbox has separate pixel- and word-domain reset requirements
-(section 7). The `pll_video` wrappers have no reset input. Only serializers
-and PLL wrappers instantiate vendor primitives.
+(section 7). The `pll_video` wrappers have no reset input. Only serializers,
+the output stage and PLL wrappers instantiate vendor primitives.
 
 <a id="2-the-video-path"></a>
 ## 2. Video architecture
@@ -97,6 +99,7 @@ to a fixed-mode encoder.
 | `vic` | the AVI InfoFrame's video identification code (0 = none) |
 | `aud_div_max`, `aud_div_frac` | pixel clocks per audio sample, `max + frac/256` |
 | `aud_rate`, `aud_depth` | 48, 44.1 or 32 kHz; 16, 20 or 24 bits declared |
+| `audio_sample_tick`, `audio_rate_active` | Optional outputs for a synchronous sample producer. The tick marks the rising `clk_pix` edge that captures stereo PCM, and the rate gives the encoding in effect on that edge. |
 
 The sums the comparators need (`h_active + h_sync_off`, the island bounds,
 `h_total - 10` and the rest) are registered from the inputs every clock, so
@@ -194,6 +197,22 @@ accumulator of `aud_div_frac`, so the mean is exact. 74.25 MHz at 48 kHz is
 1546.875 clocks; truncating it leaves the delivered rate hundreds of ppm off
 the declared one, which a sink that slaves to the declared rate hears as a
 periodic slip. Samples come in on `audio_l`/`audio_r` in the pixel domain.
+The integer divider must be at least two.
+
+Drive rate, depth and both divider fields together in the pixel domain. The
+source samples them during reset and applies later changes at the first packet
+slot after it registers the new settings. That slot sends an updated Audio
+InfoFrame. The divider and CTS measurement restart, the source discards any
+queued or partial audio groups, and the next sample packet starts a new IEC
+block. The video timing and any packet already being sent continue through
+the switch.
+
+`hdmi_encoder` and `hdmi_audio_src` expose the same `audio_sample_tick` and
+`audio_rate_active` outputs. A pixel-domain oscillator can advance on the
+capture edge and use the active rate to select its phase increment. The PCM
+present before that edge is the sample captured. The tick stays low during
+reset and on a configuration-acceptance edge. Leave both outputs open when
+the PCM source runs independently.
 
 Four samples make a group; groups go into an eight-group FIFO, and the
 scheduler copies the head group into per-packet registers when it schedules
@@ -212,13 +231,18 @@ N is the standard clock-independent value for the rate (6144, 6272 or 4096).
 CTS is measured: the pixel clocks counted across N/128 samples of the
 source's own divider, so the regenerated clock tracks the pixel clock and
 the divider exactly. `CLK_PIX_HZ` only seeds CTS before the first
-measurement. Every subpacket of the ACR packet carries the same N and CTS.
+measurement. Each ACR packet holds N and CTS for all 32 pixels and repeats
+them in all four subpackets. If several measurements finish before a packet
+slot, the next ACR packet uses the latest one. A measurement on the slot edge
+stays pending for a later packet.
 
 ### 6.4 InfoFrames and control packets
 
 - **AVI** (type 0x82, version 2): RGB, full range, IT content, the `vic`
   input, and a picture aspect derived from the VIC (4:3, 16:9, or no data
-  for VIC 0 and the 64:27 and 256:135 formats). `AVI_AFD_VALID` and
+  for VIC 0 and the 64:27 and 256:135 formats). The scheduler captures `vic`
+  when it starts the AVI packet and holds that value through serialization.
+  `AVI_AFD_VALID` and
   `AVI_AFD` add an Active Format Description.
 - **Audio** (0x84): two-channel L-PCM, the sample rate and size.
 - **SPD** (0x83): `SPD_VENDOR` and `SPD_PRODUCT`, left-aligned and
@@ -257,6 +281,25 @@ lock and the sticky `slip` a cadence fault. The pixel-to-word copy is timed
 as an ordinary related-clock path, whose tightest edge pair is 1/(5F):
 2.694 ns at 74.25 MHz, too tight at 148.5 MHz. Those paths must not be cut.
 
+The three clocks are integer dividers of one VCO, for example VCO = 20F with
+pixel /20, word /16 and bit /4, so their rising edges coincide every 4 pixel =
+5 word = 20 bit periods. The bytes go out bits [7:0] first, symbol after
+symbol, LSB first; no symbol is dropped or repeated. The only pixel-to-word
+paths are `grp[39:0]` and `grp_tgl`, each straight into one word-clock flop
+with no logic; there is no word-to-pixel path. Do not cut them with
+`set_false_path` or `set_clock_groups -asynchronous` and do not mark them
+`ASYNC_REG`: the gearbox is correct only because every capture is timed. The
+`OSERDESE3` CLK/CLKDIV relationship is checked by Vivado's own timing arcs.
+
+The word side locks on the first group after `rst_word_n` and sends zeros
+until then. Once aligned, a group at any word clock other than the fifth, or
+no group by the fifth, clears `aligned` and sets `slip`, which only
+`rst_word_n` clears; an early group re-aligns on itself and a missing one
+sends zeros until the next. Neither happens while the clocks are locked and
+`rst_pix_n` stays high, so `slip` is a fault report. Both resets are
+synchronous, active low, and released after the MMCM locks, in either order;
+`rst_word_n` also resets the `OSERDESE3`.
+
 ### 7.3 `hdmi_gearbox_10to8`
 
 The same 10:8 conversion for any number of lanes, for a serializer that
@@ -265,11 +308,28 @@ takes bytes (an UltraScale+ native-mode `TX_BITSLICE`), built to close at
 so a buffer holds still for ten word clocks; the word side brings the toggle
 through a two-flop synchronizer and loads the buffer every fifth word clock
 by its own count. The buffer-to-word paths are then a 2-cycle multicycle
-crossing and the toggle an asynchronous one; the header gives the
-constraints. Until aligned the bytes are zero, and a missing or mistimed
+crossing and the toggle an asynchronous one. Until aligned the bytes are zero, and a missing or mistimed
 toggle clears `aligned_o` and sets `slip_o`. A stopped word clock cannot report a fault, and lost whole
 toggle periods can be unobservable. Reset both domains after PLL/clock changes
 before qualifying output.
+
+The double buffer is what lets this gearbox close at 1080p, where the
+single-cycle copy of `hdmi_serializer_us` would have to meet 1/(5F) = 1.347 ns.
+Each buffer holds still for 8 pixel periods (10 word periods). On the first
+synchronized toggle flip after `rst_word_n` the word side loads the buffer just
+written on the next clock, and then every fifth clock by its own count. That
+load comes 2 to 4 word periods after the buffer's write and 6 before its next,
+so the consumer constrains:
+
+- `tgl_meta` as an asynchronous crossing (it is the first `ASYNC_REG` flop of
+  the toggle synchronizer);
+- every path from `buf0`/`buf1` into `sh`/`word_o` as a multicycle path of 2
+  word periods for setup and 1 for hold.
+
+After alignment the synchronized flips must keep arriving on the same count,
+give or take the synchronizer's one clock. Resets are synchronous and active
+low in each domain; either release order is supported after a common
+assertion.
 
 ## 8. `edid_i2c`
 
@@ -334,13 +394,13 @@ low nibble) is `OUR_ADDR`. It leaves the slot of a broadcast frame
 
 | Received | Action |
 |---|---|
-| `<User Control Pressed>` (0x44) to us | drop every held key, raise the keys whose `KEY_UI` code matches the operand, clear standby, arm the `HOLD_CYC` one-shot |
-| `<User Control Released>` (0x45) to us | drop every held key |
-| `<Give OSD Name>` (0x46) to us | queue `<Set OSD Name>` with `OSD_NAME` |
-| `<Standby>` (0x36) to us or broadcast | set `cec_standby` |
+| `<User Control Pressed>` (0x44) to `OUR_ADDR` | drop every held key, raise the keys whose `KEY_UI` code matches the operand, clear standby, arm the `HOLD_CYC` one-shot |
+| `<User Control Released>` (0x45) to `OUR_ADDR` | drop every held key |
+| `<Give OSD Name>` (0x46) to `OUR_ADDR` | queue `<Set OSD Name>` with `OSD_NAME` |
+| `<Standby>` (0x36) to `OUR_ADDR` or broadcast | set `cec_standby` |
 | anything else | nothing (it is still dumped) |
 
-Header-only polling frames are acknowledged when directed to us and dumped,
+Header-only polling frames are acknowledged when directed to `OUR_ADDR` and dumped,
 but do not dispatch an opcode. Messages without their required operands are
 also ignored; retained bytes from an earlier frame never supply missing data.
 A frame without EOM in its first 16 blocks is discarded. The receiver waits
@@ -399,6 +459,50 @@ tolerance. Both files define `pll_video` with ports `clkin`, `clkout` (pixel),
 `clkoutd` (5x) and `lock` (both PLLs locked), so a board top builds against
 either; under `PLL_SIM_FREE_RUN` both clocks free-run for simulation.
 
+The stages are 50 MHz to 27 MHz (IDIV 1, MDIV 27, VCO 1350 MHz, ODIV0 50) and
+27 MHz to 371.25 MHz (IDIV 1, MDIV 55, VCO 1485 MHz, ODIV0 4). 74.25/50 is
+297/200, and Gowin PA2078 requires PFD = FCLKIN/IDIV in 19 to 87.5 MHz (IDIV at
+most 2 from 50 MHz), which limits one hop to 73.333 MHz (-1.23%) or 75.0 MHz
+(+1.01%); strict scalers mis-frame a 75 MHz picture. The `PLLA` model is
+PFD = FCLKIN/IDIV, VCO = FCLKIN x FBDIV x MDIV / IDIV and CLKOUTn = VCO/ODIVn;
+the generic GW5A `PLL` takes `MDIV_SEL` as the VCO multiplier (`FBDIV_SEL` is
+the feedback path, 1), so its VCO is FCLKIN x MDIV / IDIV. A VCO outside its
+range never locks and reports no error: the clock is dead and the design sits
+in reset (PLLA-style IDIV 2 / FBDIV 2 parameters give a 375 MHz VCO on the
+generic `PLL`). Gowin V1.9.12 accepts stage 2's 1485 MHz VCO; if a tool rejects
+it (PA1019), the in-band alternative is 50 to 137.5 MHz (IDIV 1, MDIV 22, VCO
+1100 MHz, ODIV0 8) then 371.25 MHz (IDIV 5, PFD 27.5 MHz, MDIV 27, VCO
+742.5 MHz, ODIV0 2). The GW5A `CLKDIV` needs `CALIB=1` so the divided clock's
+phase to FCLK is defined for `OSER10`; unlike the GW2A one it has no `GSREN`
+parameter.
+
+On Xilinx parts `pll/pll_video_xc7a.sv` (`MMCME2_BASE`) and
+`pll/pll_video_xcku.sv` (`MMCME4_BASE`) define the same module from the same
+50 MHz. The parameter `PIX_KHZ` selects 74250 (two cascaded MMCMs through a
+`BUFG`, for the same reason as above), 40000 (800x600) or 75000. Both clocks
+of a serializer leave one MMCM through one `BUFG` each, which the 7-series
+`OSERDESE2` requires. The UltraScale+ wrapper has a third output, `clkoutw`,
+the pixel x 5/4 word clock of `hdmi_serializer_us`; its three outputs are
+integer dividers of one VCO at twenty times the pixel clock. Each wrapper
+buffers `clkin` itself, so several clock wrappers may share the oscillator pin.
+
+`hdmi_tmds_out` is the output stage as one module: four serializers (the
+clock lane carries the constant `10'b1111100000`) and four differential
+buffers. It takes the three lanes' symbols and drives the pins, so a board
+top is the same file for every vendor:
+
+| Build | Serializer | Output buffer |
+|---|---|---|
+| default | `hdmi_serializer` (`OSER10`) | `ELVDS_OBUF`, or `TLVDS_OBUF` with `GOWIN_TLVDS = 1` |
+| `VENDOR_XILINX` | `hdmi_serializer` (`OSERDESE2` pair) | `OBUFDS` |
+| `VENDOR_XILINX_US` | `hdmi_serializer_us` (gearbox + `OSERDESE3`) | `OBUFDS` |
+| `PLL_SIM_FREE_RUN` | `hdmi_serializer` (generic model) | the `_n` pins are the complement |
+
+`clk_word` is used only under `VENDOR_XILINX_US`; other builds tie it low.
+`rst_n` may be asynchronous; the UltraScale+ branch synchronizes it into the
+pixel and word domains. The I/O standards of section 10.1 still belong to the
+board's constraints.
+
 ### 10.1 Integration rules
 
 * **The serializer instance and the differential buffers.** `TLVDS_OBUF` or
@@ -440,6 +544,7 @@ exits non-zero on a failure, and the script ends with `ALL BENCHES PASS`.
 | `tb_channel` | three lanes against a DVI 1.0 encoder model, symbol for symbol: all 256 bytes, runs that drive the disparity to both extremes, random runs; the sink's decode, the disparity bound, control, guard, TERC4 and modes 5-7 |
 | `tb_packet` | `DI_PIPE` 0 and 1 side by side, every pixel of random, all-zero and all-one packets against a model whose ECC is polynomial division by G(x) = 1 + x^6 + x^7 + x^8, not the RTL's shift register; the pipelined build one pixel later; a one-clock reset mid-packet |
 | `tb_audio_src` | the source against a scoreboard: every audio packet's samples in order (drops only on overflow), channel status, parity and B flag; ACR N, and CTS out to the longest period (44.1 kHz at the widest divider); AVI for all 256 VICs; AIF, SPD, GCP and Null; seven rate/depth/divider configurations, an overflow, a mid-stream reset |
+| `tb_audio_reconfigure` | live 48/32 kHz changes in both directions; fresh Audio InfoFrames, sample groups and CTS; stable ACR packets and coalesced measurements; capture tick and active rate; stable AVI payload through a live VIC change, then the new aspect and checksum in the next field |
 | `tb_spd`, `tb_avi` | the SPD and AVI InfoFrames from their parameters |
 | `tb_edid_i2c` | reads against a behavioral EEPROM, the whole 512-byte store compared after each: auto, hot-plug with triggers while busy, start with 255 extensions, no sink, reset mid-read, a forced illegal state, and a start pulse in the non-busy completion cycle |
 | `tb_edid_delayed` | the complete EDID bench with 90 ns slave delay and the minimum four-clock quarter-bit divider |
@@ -447,10 +552,8 @@ exits non-zero on a failure, and the script ends with `ALL BENCHES PASS`.
 | `tb_cec` | a behavioral TV: input synchronizer staging, One Touch Play (and deferred behind a frame), ACK, every key, a hold of exactly `HOLD_CYC` clocks, pulse, the OSD reply at the 16-block maximum, other-address and broadcast frames, standby, a glitch, a 16-block dump paced by `uart_ready`, the saturated low-time counter, and short frames that must not reuse stale opcodes or operands |
 | `tb_serializer` | the generic `hdmi_serializer` model puts every symbol on the wire in order, LSB first, across reset phases and a mid-stream reset |
 | `tb_serializer_us`, `tb_gearbox` | bit-exact from reset at every phase and reset order; a stopped pixel side sets `slip` and re-aligns; a word-side reset clears both flags |
-| `tb_pll_video` | each `pll_video` wrapper's `PLL_SIM_FREE_RUN` clocks: `lock` high, the pixel clock at 74.25 MHz and the 5x clock at 371.25 MHz to 0.1%; primitive behavior requires vendor timing analysis and board qualification |
-
-Every check added to a bench was mutation-tested: the RTL was broken in the
-way the check guards against and the bench failed.
+| `tb_pll_video` | each `pll_video` wrapper's `PLL_SIM_FREE_RUN` clocks: `lock` high, the pixel clock and the 5x clock to 0.1% (74.25 MHz on the Gowin wrappers; 74.25, 40 and 75 MHz on the Xilinx ones, with the UltraScale+ word clock at 5/4); primitive behavior requires vendor timing analysis and board qualification |
+| `tb_tmds_out` | `hdmi_tmds_out`'s simulation branch: each lane's symbol on its own pin, LSB first, each `_n` pin the complement of its `_p`, the clock lane's constant; the vendor branches require vendor tools and board qualification |
 
 ### 11.2 Coverage
 

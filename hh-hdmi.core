@@ -64,6 +64,26 @@ filesets:
     files:
       - pll/pll_video_138k.v
 
+  # The same module for Xilinx parts, from 50 MHz: the pixel clock is a
+  # parameter (74.25, 40 or 75 MHz), and the UltraScale+ wrapper adds the 5/4
+  # word clock hdmi_serializer_us needs.
+  xilinx_pll_7series:
+    file_type: systemVerilogSource
+    files:
+      - pll/pll_video_xc7a.sv
+  xilinx_pll_us:
+    file_type: systemVerilogSource
+    files:
+      - pll/pll_video_xcku.sv
+
+  # The four TMDS lanes from symbols to pins: the serializers and differential
+  # output buffers for the vendor the build selects (it instantiates
+  # hdmi_serializer, or hdmi_serializer_us under VENDOR_XILINX_US).
+  tmds_out:
+    file_type: systemVerilogSource
+    files:
+      - rtl/hdmi_tmds_out.sv
+
   # Self-checking benches (iverilog). Prim-free.
   tb_tmds:
     file_type: systemVerilogSource
@@ -75,6 +95,7 @@ filesets:
       - sim/tb_channel.sv
       - sim/tb_packet.sv
       - sim/tb_audio_src.sv
+      - sim/tb_audio_reconfigure.sv
       - sim/tb_spd.sv
       - sim/tb_avi.sv
   tb_serializer:
@@ -102,6 +123,10 @@ filesets:
     file_type: systemVerilogSource
     files:
       - sim/tb_pll_video.sv
+  tb_tmds_out:
+    file_type: systemVerilogSource
+    files:
+      - sim/tb_tmds_out.sv
 
 parameters:
   # The generic hdmi_serializer model and free-running pll_video clocks, for a
@@ -112,6 +137,16 @@ parameters:
     default: true
   # The diagnostic DVI-only encoder build.
   HDMI_DVI_ONLY:
+    datatype: bool
+    paramtype: vlogdefine
+    default: true
+  # The Xilinx pll_video wrappers' pixel clock in kHz (74250, 40000 or 75000).
+  PLL_PIX_KHZ:
+    datatype: int
+    paramtype: vlogdefine
+    default: 74250
+  # tb_pll_video also checks the UltraScale+ wrapper's 5/4 word clock.
+  PLL_HAS_WORD:
     datatype: bool
     paramtype: vlogdefine
     default: true
@@ -155,6 +190,10 @@ targets:
     default_tool: icarus
     filesets: [hdmi_tmds, tb_tmds]
     toplevel: tb_audio_src
+  sim_audio_reconfigure:
+    default_tool: icarus
+    filesets: [hdmi_tmds, tb_tmds]
+    toplevel: tb_audio_reconfigure
   sim_serializer:
     default_tool: icarus
     filesets: [hdmi_tmds, tb_serializer]
@@ -198,3 +237,18 @@ targets:
     filesets: [gowin_pll_138k, tb_pll_video]
     parameters: [PLL_SIM_FREE_RUN]
     toplevel: tb_pll_video
+  sim_pll_video_xc7a:
+    default_tool: icarus
+    filesets: [xilinx_pll_7series, tb_pll_video]
+    parameters: [PLL_SIM_FREE_RUN, PLL_PIX_KHZ]
+    toplevel: tb_pll_video
+  sim_pll_video_xcku:
+    default_tool: icarus
+    filesets: [xilinx_pll_us, tb_pll_video]
+    parameters: [PLL_SIM_FREE_RUN, PLL_PIX_KHZ, PLL_HAS_WORD]
+    toplevel: tb_pll_video
+  sim_tmds_out:
+    default_tool: icarus
+    filesets: [hdmi_tmds, tmds_out, tb_tmds_out]
+    parameters: [PLL_SIM_FREE_RUN]
+    toplevel: tb_tmds_out

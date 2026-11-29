@@ -4,9 +4,10 @@
 <!-- SPDX-FileCopyrightText: 2026 Howard M. Harte -->
 
 SystemVerilog HDMI source building blocks: a TMDS encoder with audio and
-InfoFrames, Gowin and AMD/Xilinx serializers, an EDID reader, a CEC
-follower, and the 720p video PLLs for the Gowin Tang Console boards. Only the
-serializers and the PLLs contain vendor primitives; the benches use portable
+InfoFrames, Gowin and AMD/Xilinx serializers and output stage, an EDID
+reader, a CEC follower, and video PLL wrappers for the Gowin Tang Console
+boards and for Xilinx 7-series and UltraScale+. Only the serializers, the
+output stage and the PLLs contain vendor primitives; the benches use portable
 models.
 
 ## Documentation
@@ -23,7 +24,7 @@ models.
 | Path | Contents |
 |---|---|
 | `rtl/` | Reusable cores; module inventory in the design document. |
-| `pll/` | 1280x720p60 video-clock wrappers for the GW5A Tang Console 60K and 138K. |
+| `pll/` | Video-clock wrappers: 1280x720p60 for the GW5A Tang Console 60K and 138K; 74.25, 40 or 75 MHz for Xilinx 7-series and UltraScale+. |
 | `hh-hdmi.core` | FuseSoC file lists and targets. |
 | `sim/` | Benches, lint rules, and optional coverage tools. |
 | `tools/` | Coverage report generation. |
@@ -43,7 +44,7 @@ models.
 | SymbiYosys, Yosys/slang, ABC and Boolector from the OSS CAD Suite | Yosys 0.65 | optional formal suite |
 | [Verilator](https://www.veripool.org/verilator/) from the OSS CAD Suite, with Visual Studio (MSVC) and its CMake | 5.049 | the coverage suite (`sim/vl/cov.ps1`), opt-in |
 | Gowin EDA | V1.9.12.03 | synthesis of the `OSER10` branch (board designs, not this repo) |
-| AMD Vivado | 2025.1 | synthesis of the `OSERDESE2`/`OSERDESE3` branches (board designs, not this repo) |
+| AMD Vivado | 2026.1 | synthesis of the `OSERDESE2`/`OSERDESE3` branches (board designs, not this repo) |
 
 `sim/lint.sh` finds `verible-verilog-lint` through `VERIBLE`, PATH, or a
 release unzipped under `~/verible/`, and the formatter beside it; `sim/gate.sh` finds the OSS CAD Suite through

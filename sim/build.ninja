@@ -34,8 +34,9 @@ build lint.ok: lint lint.sh ../.rules.verible_lint ../.verible.format $
     ../rtl/hdmi_channel.sv ../rtl/hdmi_packet.sv $
     ../rtl/hdmi_audio_src.sv ../rtl/hdmi_encoder.sv ../rtl/hdmi_serializer.sv $
     ../rtl/hdmi_serializer_us.sv ../rtl/hdmi_gearbox_10to8.sv ../rtl/edid_i2c.sv $
+    ../rtl/hdmi_tmds_out.sv ../pll/pll_video_xc7a.sv ../pll/pll_video_xcku.sv tb_tmds_out.sv $
     ../rtl/hdmi_cec.sv tb_di_equiv.sv tb_di_bch.sv tb_sync_timing.sv $
-    tb_encoder_modes.sv tb_channel.sv tb_packet.sv tb_audio_src.sv tb_spd.sv tb_avi.sv $
+    tb_encoder_modes.sv tb_channel.sv tb_packet.sv tb_audio_src.sv tb_audio_reconfigure.sv tb_spd.sv tb_avi.sv $
     tb_edid_i2c.sv tb_edid_i2c_err.sv tb_cec.sv tb_serializer.sv tb_serializer_us.sv $
     tb_gearbox.sv tb_pll_video.sv ../pll/pll_video_60k.v ../pll/pll_video_138k.v $
     formal/channel_formal.sv formal/packet_formal.sv formal/audio_formal.sv $
@@ -46,9 +47,10 @@ build lint.ok: lint lint.sh ../.rules.verible_lint ../.verible.format $
 build lint: phony lint.ok
 
 build sim: sim gate.sh tb_di_equiv.sv tb_di_bch.sv tb_sync_timing.sv tb_encoder_modes.sv $
-    tb_channel.sv tb_packet.sv tb_audio_src.sv tb_spd.sv tb_avi.sv tb_edid_i2c.sv tb_edid_i2c_err.sv $
+    tb_channel.sv tb_packet.sv tb_audio_src.sv tb_audio_reconfigure.sv tb_spd.sv tb_avi.sv tb_edid_i2c.sv tb_edid_i2c_err.sv $
     tb_cec.sv tb_serializer.sv tb_serializer_us.sv tb_gearbox.sv tb_pll_video.sv $
     ../pll/pll_video_60k.v ../pll/pll_video_138k.v $
+    ../pll/pll_video_xc7a.sv ../pll/pll_video_xcku.sv tb_tmds_out.sv ../rtl/hdmi_tmds_out.sv $
     ../rtl/hdmi_encoder.sv ../rtl/hdmi_audio_src.sv ../rtl/hdmi_packet.sv $
     ../rtl/hdmi_channel.sv ../rtl/edid_i2c.sv ../rtl/hdmi_cec.sv ../rtl/hdmi_serializer.sv $
     ../rtl/hdmi_serializer_us.sv ../rtl/hdmi_gearbox_10to8.sv || lint.ok

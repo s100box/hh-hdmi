@@ -4,36 +4,17 @@
 //----------------------------------------------------------------------------
 // tb_encoder_modes.sv -- one hdmi_encoder reconfigured at run time.
 //
-// A board with a mode table drives the timing inputs from registers and resets
-// the encoder across a mode switch. This bench does the same to one instance
-// (DI_PIPE = 1), stepping through five CEA/DMT modes (640x480, 720x480, 720p,
-// 1080p, 1680x1050) and five synthetic ones that together set and clear every
-// bit of every timing, VIC and audio input: a wide mode (h_active 2095, odd
-// h_total, VIC 232), one with an h_sync_off of 3969 and 20 packets per island,
-// one with an h_sync_wid of 4001, and two 4095-line modes with a v_sync_off of
-// 4080 and a v_sync_wid of 4088. The synthetic h_active values (18, 4) and the
-// 20 packets also set and clear every bit of the encoder's registered sums
-// (di_start, di_end, ha_m1 and the rest). Each mode runs from two lines before the end of
-// the active area into line 1 of the next frame, visiting the lines around the
-// end of the active area, the VSYNC edges and the frame wrap.
+// Like a board with a mode table, the bench resets one instance (DI_PIPE = 1)
+// across each switch through five CEA/DMT modes (640x480, 720x480, 720p, 1080p,
+// 1680x1050) and five synthetic ones that together set and clear every bit of
+// every timing, VIC and audio input and of the encoder's registered sums. Each
+// mode runs from two lines before the end of the active area into line 1 of
+// the next frame.
 //
 // Every output pixel of all three lanes is checked against a model of the
-// period the sink must see at that raster position:
-//   * video: the symbol decodes (DVI 1.0) to the pixel driven;
-//   * video guard: the two pixels before each active line;
-//   * control: lane 0 carries {VSYNC, HSYNC}, lanes 1 and 2 the preamble
-//     (CTL0 for both preambles, CTL2 for the data island's);
-//   * data-island guard and body: lane 0 is TERC4 {1, 1, VSYNC, HSYNC} on the
-//     guards and {D3, header bit, VSYNC, HSYNC} in the body, D3 low only on the
-//     island's first pixel; lanes 1 and 2 are TERC4; each 32-pixel packet's
-//     header and four subpackets pass their BCH(8) check and its type is one
-//     the source sends.
-// HSYNC is asserted for h_sync_wid pixels from h_active + h_sync_off; VSYNC
-// from that HSYNC edge on line v_active + v_sync_off - 1 to the one v_sync_wid
-// lines later; both at the mode's polarity.
-//
-// Built with HDMI_DVI_ONLY, the same raster must carry video and control only,
-// with no guards, preambles or islands.
+// period the sink must see there (video, guards, preambles, data-island TERC4
+// with BCH on each packet) and of HSYNC and VSYNC at the mode's polarity.
+// Built with HDMI_DVI_ONLY, the same raster must carry video and control only.
 //----------------------------------------------------------------------------
 `default_nettype none
 

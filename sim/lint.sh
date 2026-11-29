@@ -32,16 +32,17 @@ fi
 
 RTL="../rtl/hdmi_channel.sv ../rtl/hdmi_packet.sv ../rtl/hdmi_audio_src.sv
      ../rtl/hdmi_encoder.sv ../rtl/hdmi_serializer.sv ../rtl/hdmi_serializer_us.sv
-     ../rtl/hdmi_gearbox_10to8.sv ../rtl/edid_i2c.sv ../rtl/hdmi_cec.sv
+     ../rtl/hdmi_gearbox_10to8.sv ../rtl/hdmi_tmds_out.sv ../rtl/edid_i2c.sv ../rtl/hdmi_cec.sv
      ../pll/pll_video_60k.v ../pll/pll_video_138k.v
+     ../pll/pll_video_xc7a.sv ../pll/pll_video_xcku.sv
      formal/channel_formal.sv formal/packet_formal.sv formal/audio_formal.sv
      formal/gearbox_data_formal.sv
      formal/gearbox_stream_formal.sv formal/gearbox_stream_clock_formal.sv
      formal/gearbox_fault_formal.sv formal/gearbox_fault_clock_formal.sv
      ../hw/console60k/edid_probe.sv"
 TB="tb_di_equiv.sv tb_di_bch.sv tb_sync_timing.sv tb_encoder_modes.sv tb_channel.sv tb_packet.sv
-    tb_audio_src.sv tb_spd.sv tb_avi.sv tb_edid_i2c.sv tb_edid_i2c_err.sv tb_cec.sv
-    tb_serializer.sv tb_serializer_us.sv tb_gearbox.sv tb_pll_video.sv"
+    tb_audio_src.sv tb_audio_reconfigure.sv tb_spd.sv tb_avi.sv tb_edid_i2c.sv tb_edid_i2c_err.sv tb_cec.sv
+    tb_serializer.sv tb_serializer_us.sv tb_gearbox.sv tb_pll_video.sv tb_tmds_out.sv"
 
 # shellcheck disable=SC2086
 "$VERIBLE" --rules_config ../.rules.verible_lint $RTL

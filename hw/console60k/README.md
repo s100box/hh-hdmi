@@ -68,8 +68,9 @@ The Console 60K attached to a Ugreen UHD HDMI capture stick passed 20 identical
 reads of its two advertised blocks. Both checksums were zero. The 256-byte
 SHA-256 was `61fc6e51f5b4c879be1d7ecd97ea52ab1dd8276a0ed9abc96ec27fb37f5befd0`.
 The probe's routed 50 MHz clock met timing with 153.534 MHz reported Fmax and
-all five SDC constraints active. The normal `hdmi-tester` Console 60K image
-also met timing; its firmware hex dump matched these binary bytes exactly.
+all five SDC constraints active. A separate Console 60K design also met
+timing, and the EDID hex dump its firmware printed matched these binary bytes
+exactly.
 
 This is one board/sink pair. It does not qualify other pull-ups, level shifters,
 sink delays, clock stretching, or physical metastability behavior. The delayed-

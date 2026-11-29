@@ -31,9 +31,8 @@
 module hdmi_audio_src #(
     // Real pixel-clock frequency; used only to seed cts_value before the first
     // measurement completes. The sample-clock divider itself is the runtime
-    // aud_div_max_i + aud_div_frac_i/256, which MUST match the board's real
-    // pixel clock: a wrong value puts the delivered rate off the declared
-    // 48 kHz and slips sinks that reference the declared rate, not the ACR.
+    // aud_div_max_i + aud_div_frac_i/256, which must be derived from the
+    // board's real pixel clock and selected sample rate.
     parameter int unsigned         CLK_PIX_HZ    = 75_000_000,
     // Source Product Description InfoFrame (CTA-861 6.5): what a sink lists as
     // the source. ASCII string literals, at most 8 and 16 characters; shorter
@@ -53,19 +52,44 @@ module hdmi_audio_src #(
     input  wire logic         rst_n,
     input  wire logic [ 15:0] audio_l,
     input  wire logic [ 15:0] audio_r,
-    input  wire logic [  1:0] aud_rate,         // 0 = 48 kHz, 1 = 44.1 kHz, 2 = 32 kHz
-    input  wire logic [  1:0] aud_depth,        // 0 = 16-bit, 1 = 20-bit, 2 = 24-bit
-    input  wire logic [  7:0] vic,              // AVI InfoFrame VIC (runtime; 0 = none)
-    input  wire logic [ 12:0] aud_div_max_i,    // pixel-clocks per audio sample (runtime)
-    input  wire logic [  7:0] aud_div_frac_i,   // + this /256 fractional pixel-clocks
-    input  wire logic         packet_enable,    // 1-cycle at each 32-px boundary
-    input  wire logic [  4:0] counter,          // pixel within current packet
+    input  wire logic [  1:0] aud_rate,           // 0 = 48 kHz, 1 = 44.1 kHz, 2 = 32 kHz
+    input  wire logic [  1:0] aud_depth,          // 0 = 16-bit, 1 = 20-bit, 2 = 24-bit
+    input  wire logic [  7:0] vic,                // AVI InfoFrame VIC (runtime; 0 = none)
+    input  wire logic [ 12:0] aud_div_max_i,      // pixel-clocks per audio sample (runtime)
+    input  wire logic [  7:0] aud_div_frac_i,     // + this /256 fractional pixel-clocks
+    input  wire logic         packet_enable,      // 1-cycle at each 32-px boundary
+    input  wire logic [  4:0] counter,            // pixel within current packet
     input  wire logic         video_field_end,
     output logic      [ 23:0] header,
-    output logic      [223:0] subs
+    output logic      [223:0] subs,
+    output wire logic         audio_sample_tick,  // sample capture enable in clk_pix
+    output wire logic [  1:0] audio_rate_active   // rate in use on that edge
 );
 
-  // Sample-rate parameters, selected by aud_rate (HDMI Table 7-1/7-2). The
+  // Latch audio settings together at a packet boundary. Register the change
+  // detection so the wide comparison stays out of the packet scheduler.
+  typedef struct packed {
+    logic [1:0]  rate;
+    logic [1:0]  depth;
+    logic [12:0] div_max;
+    logic [7:0]  div_frac;
+  } audio_config_t;
+  wire audio_config_t config_in = {aud_rate, aud_depth, aud_div_max_i, aud_div_frac_i};
+  audio_config_t config_requested, config_active;
+  logic config_pending;
+  wire  reconfigure = packet_enable && config_pending;
+  always_ff @(posedge clk_pix) begin
+    config_requested <= config_in;
+    if (!rst_n) begin
+      config_active  <= config_in;
+      config_pending <= 1'b0;
+    end else begin
+      config_pending <= config_in != config_active;
+      if (reconfigure) config_active <= config_requested;
+    end
+  end
+
+  // Sample-rate parameters, selected by the active rate (HDMI Table 7-1/7-2). The
   // consumer picks the rate, normally from the sink's EDID Audio Data Block; 48 kHz
   // is the HDMI minimum every sink supports. N and N/128 are the standard
   // clock-independent HDMI values. The sample-clock divider is the runtime input
@@ -79,7 +103,7 @@ module hdmi_audio_src #(
   logic [ 6:0] acr_smp;  // N/128
   logic [ 3:0] fs_code;  // IEC-60958 Fs nibble
   always_comb begin
-    case (aud_rate)
+    case (config_active.rate)
       2'd1: begin
         acr_n   = 20'd6272;
         acr_smp = 7'd49;
@@ -97,10 +121,9 @@ module hdmi_audio_src #(
       end  // 48k
     endcase
   end
-  wire [12:0] aud_div_max = aud_div_max_i;
   // IEC-60958 word-length nibble (channel status): 16/20/24-bit.
-  wire [3:0] wl_code = (aud_depth == 2'd2) ? 4'b1011 :  // 24-bit (max-len 24)
-  (aud_depth == 2'd1) ? 4'b1010 :  // 20-bit (max-len 20)
+  wire [3:0] wl_code = (config_active.depth == 2'd2) ? 4'b1011 :  // 24-bit (max-len 24)
+  (config_active.depth == 2'd1) ? 4'b1010 :  // 20-bit (max-len 20)
   4'b0010;  // 16-bit (max-len 20)
 
   // Packet-type tags (internal numbering).
@@ -108,59 +131,60 @@ module hdmi_audio_src #(
                          PT_AVI = 3'd3, PT_AIF = 3'd4, PT_SPD = 3'd5, PT_GCP = 3'd6;
 
   // ── Audio sample clock-enable (rate from EDID) ───────────────────────────
-  // aud_div_max is quasi-static (changes only on a mode/rate switch, while the pixel
-  // domain is held in reset), so register the compare threshold. audio_en itself is
-  // also a REGISTER: it fans out to every collector/ACR clock-enable, and at 150+
-  // MHz the 13-bit compare cannot ride in those CE cones. The registered form is
-  // exact: aud_div reaches thr (= max-1) at cycle t iff it equaled thr-1 at t-1 and
-  // did not just wrap (audio_en clears aud_div to 0, and max >= 2 always).
-  //
-  // The divider is FRACTIONAL: the period alternates between aud_div_max and
-  // aud_div_max+1 under an 8-bit phase accumulator of aud_div_frac_i, so the mean
-  // period is exactly aud_div_max + frac/256 pixel clocks. Fpix/rate is rarely an
-  // integer (74.25 MHz / 48 kHz = 1546.875): with the truncation error left in, the
-  // delivered rate differs from the declared one. Sinks that use the declared
-  // rate can exhaust their elastic buffering. frac=0 is an integer divider. The carry
-  // settles into the threshold register two cycles after audio_en — thousands of
-  // cycles before the count next approaches it.
+  // The 8-bit phase accumulator alternates between div_max and div_max+1.
+  // audio_en is registered, so the compare looks one count ahead (max-2 or
+  // max-1) and div_max must be at least two. Select the next threshold on the
+  // sample edge so the new carry takes effect even at the shortest period.
   logic [12:0] aud_div, aud_div_thr_m1;
+  logic [12:0] div_short_thr, div_long_thr;
   logic       audio_en;
-  logic [8:0] aud_frac_acc;  // [7:0] phase, [8] carry = +1 on this period
+  logic [7:0] aud_frac_acc;
+  assign audio_sample_tick = rst_n && !reconfigure && audio_en;
+  assign audio_rate_active = config_active.rate;
+  wire [8:0] next_phase = {1'b0, aud_frac_acc} + {1'b0, config_active.div_frac};
   always_ff @(posedge clk_pix) begin
-    if (!rst_n) aud_frac_acc <= 9'd0;
-    else if (audio_en) aud_frac_acc <= {1'b0, aud_frac_acc[7:0]} + {1'b0, aud_div_frac_i};
+    div_short_thr <= config_active.div_max - 13'd2;
+    div_long_thr  <= config_active.div_max - 13'd1;
   end
-  always_ff @(posedge clk_pix) aud_div_thr_m1 <= aud_div_max - 13'd2 + {12'd0, aud_frac_acc[8]};
   always_ff @(posedge clk_pix) begin
-    if (!rst_n) begin
-      aud_div  <= 13'd0;
-      audio_en <= 1'b0;
+    if (!rst_n || reconfigure) begin
+      aud_div        <= 13'd0;
+      audio_en       <= 1'b0;
+      aud_frac_acc   <= 8'd0;
+      aud_div_thr_m1 <= (!rst_n ? config_in.div_max : config_requested.div_max) - 13'd2;
     end else begin
       aud_div  <= audio_en ? 13'd0 : aud_div + 13'd1;
       audio_en <= ~audio_en && (aud_div == aud_div_thr_m1);
+      if (audio_en) begin
+        aud_frac_acc   <= next_phase[7:0];
+        aud_div_thr_m1 <= next_phase[8] ? div_long_thr : div_short_thr;
+      end
     end
   end
 
-  // ── ACR: CTS measurement + request toggle every N/128 samples ────────────
+  // ── ACR: CTS measurement every N/128 samples ──────────────────────────────
   // acr_smp is quasi-static (a mux of aud_rate), so register the compare threshold
   // out of the per-sample path (it otherwise lands in the cts_value clock-enables).
   logic [5:0] acr_smp_m1;
   always_ff @(posedge clk_pix) acr_smp_m1 <= acr_smp[5:0] - 6'd1;
   logic [5:0] acr_cnt;
-  logic [19:0] cts_counter, cts_value;
-  logic acr_req;
+  logic [19:0] cts_counter, cts_value, cts_packet;
+  logic acr_pending;
   always_ff @(posedge clk_pix) begin
-    if (!rst_n) begin
+    if (!rst_n || reconfigure) begin
       acr_cnt     <= 6'd0;
       cts_counter <= 20'd1;
       cts_value   <= CTS48[19:0];
-      acr_req     <= 1'b0;
+      acr_pending <= 1'b0;
     end else begin
       cts_counter <= cts_counter + 20'd1;
+      // Coalesce measurements between slots. If a measurement finishes on
+      // the slot edge, it stays pending for the next packet.
+      if (packet_enable) acr_pending <= 1'b0;
       if (audio_en) begin
         if (acr_cnt == acr_smp_m1) begin
           acr_cnt     <= 6'd0;
-          acr_req     <= ~acr_req;
+          acr_pending <= 1'b1;
           cts_value   <= cts_counter;  // pixel clocks over N/128 samples = CTS
           cts_counter <= 20'd1;
         end else begin
@@ -194,7 +218,7 @@ module hdmi_audio_src #(
   logic         grp_push;
   logic [127:0] grp_word;
   always_ff @(posedge clk_pix) begin
-    if (!rst_n) begin
+    if (!rst_n || reconfigure) begin
       gidx     <= 2'd0;
       grp_push <= 1'b0;
     end else begin
@@ -220,7 +244,7 @@ module hdmi_audio_src #(
   logic grp_pop;
   wire  do_push = grp_push & ~fifo_full;
   always_ff @(posedge clk_pix) begin
-    if (!rst_n) begin
+    if (!rst_n || reconfigure) begin
       wr_ptr     <= '0;
       rd_ptr     <= '0;
       fifo_count <= '0;
@@ -236,14 +260,15 @@ module hdmi_audio_src #(
 
   // ── Scheduler ─────────────────────────────────────────────────────────────
   logic [2:0] packet_type;
-  logic acr_ack, gcp_sent, avi_sent, aif_sent, spd_sent;
+  logic gcp_sent, avi_sent, aif_sent, spd_sent;
+  logic [7:0] avi_vic;
   logic [7:0] frame_counter;  // IEC-60958 block position, 0..191, step 4
   always_ff @(posedge clk_pix) begin
     if (!rst_n) begin
       packet_type   <= PT_NULL;
-      acr_ack       <= 1'b0;
       gcp_sent      <= 1'b0;
       avi_sent      <= 1'b0;
+      avi_vic       <= 8'd0;
       aif_sent      <= 1'b0;
       spd_sent      <= 1'b0;
       frame_counter <= 8'd0;
@@ -256,10 +281,14 @@ module hdmi_audio_src #(
         aif_sent <= 1'b0;
         spd_sent <= 1'b0;
       end
-      if (packet_enable) begin
-        if (acr_req != acr_ack) begin
+      if (reconfigure) begin
+        packet_type <= PT_AIF;
+        aif_sent    <= 1'b1;
+      end else if (packet_enable) begin
+        if (acr_pending) begin
           packet_type <= PT_ACR;
-          acr_ack     <= acr_req;
+          // Freeze CTS for all 32 pixels, even if another window completes.
+          cts_packet  <= cts_value;
         end else if (!fifo_empty) begin
           packet_type                                              <= PT_AUD;
           grp_pop                                                  <= 1'b1;
@@ -274,6 +303,7 @@ module hdmi_audio_src #(
         end else if (!avi_sent) begin
           packet_type <= PT_AVI;
           avi_sent    <= 1'b1;
+          avi_vic     <= vic;
         end else if (!aif_sent) begin
           packet_type <= PT_AIF;
           aif_sent    <= 1'b1;
@@ -285,7 +315,8 @@ module hdmi_audio_src #(
         end
       end
       // Advance the IEC block position when an audio packet finishes.
-      if (packet_type == PT_AUD && counter == 5'd31) begin
+      if (reconfigure) frame_counter <= 8'd0;
+      else if (packet_type == PT_AUD && counter == 5'd31) begin
         frame_counter <= (frame_counter >= 8'd188) ? (frame_counter - 8'd188)
                                                    : (frame_counter + 8'd4);
       end
@@ -309,9 +340,9 @@ module hdmi_audio_src #(
     acr_n[7:0],
     acr_n[15:8],
     {4'd0, acr_n[19:16]},
-    cts_value[7:0],
-    cts_value[15:8],
-    {4'd0, cts_value[19:16]},
+    cts_packet[7:0],
+    cts_packet[15:8],
+    {4'd0, cts_packet[19:16]},
     8'd0
   };
   localparam logic [23:0] ACR_HDR = {16'd0, 8'h01};  // every subpacket carries acr_sub
@@ -386,13 +417,14 @@ module hdmi_audio_src #(
       default: vic_aspect = 2'b00;
     endcase
   endfunction
-  wire [7:0] AVI_PB2 = {2'b00, vic_aspect(vic), AVI_AFD_VALID ? AVI_AFD : 4'b1000};
+  wire [7:0] AVI_PB2 = {2'b00, vic_aspect(avi_vic), AVI_AFD_VALID ? AVI_AFD : 4'b1000};
   // PB3: ITC=1 (IT content -> sharp pixels, no overscan) + Q=10 (full-range RGB).
   // CE formats such as VIC 4 default to limited-range quantization (16-235); the
   // RGB this encoder carries is full-range (black at 0x00), so signal full range
   // explicitly or a strict sink crushes the blacks.
   localparam logic [7:0] AVI_PB3 = 8'h88;  // IT content, full-range RGB
-  wire [7:0] AVI_PB4 = vic;  // VIC (runtime; 4 = 720p, 0 = no CEA VIC)
+  // One VIC drives the aspect, byte 4, and checksum for the whole packet.
+  wire [7:0] AVI_PB4 = avi_vic;
   wire [7:0] avi_csum = 8'd0 - (AVI_HDR[23:16] + AVI_HDR[15:8] + AVI_HDR[7:0]
                               + AVI_PB1 + AVI_PB2 + AVI_PB3 + AVI_PB4);
   // Bytes 0-4 (checksum, PB1-PB4); PB5-PB13 are zero.
@@ -406,12 +438,12 @@ module hdmi_audio_src #(
   logic [2:0] aif_sf;
   logic [1:0] aif_ss;
   always_comb begin
-    case (aud_rate)
+    case (config_active.rate)
       2'd1:    aif_sf = 3'b010;   // 44.1 kHz
       2'd2:    aif_sf = 3'b001;   // 32 kHz
       default: aif_sf = 3'b011;   // 48 kHz
     endcase
-    case (aud_depth)
+    case (config_active.depth)
       2'd1:    aif_ss = 2'b10;    // 20-bit
       2'd2:    aif_ss = 2'b11;    // 24-bit
       default: aif_ss = 2'b01;    // 16-bit
